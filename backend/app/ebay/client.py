@@ -28,7 +28,11 @@ from app.schemas.ebay import (
 # In-memory OAuth2 application token cache keyed by (env, client_id)
 _TOKEN_CACHE: dict[tuple[str, str], tuple[str, float]] = {}
 
-_ALLOWED_EBAY_IMAGE_SUFFIXES = (".ebayimg.com", ".ebaystatic.com")
+_ALLOWED_EBAY_IMAGE_SUFFIXES = (
+    ".ebayimg.com",
+    ".ebaystatic.com",
+    ".ebayimg.sandbox.ebay.com",
+)
 
 _KNOWN_RULERS = [
     "Constantine XI",
@@ -118,6 +122,16 @@ _KNOWN_MINTS = [
 ]
 
 
+def _infer_ebay_env(client_id: str, client_secret: str, requested_env: str) -> EbayEnv:
+    cid_up = client_id.upper()
+    csec_up = client_secret.upper()
+    if "-SBX-" in cid_up or csec_up.startswith("SBX-"):
+        return "sandbox"
+    if "-PRD-" in cid_up or csec_up.startswith("PRD-"):
+        return "production"
+    return "sandbox" if requested_env.lower() == "sandbox" else "production"
+
+
 def _resolve_credentials(
     settings: Settings,
     override: EbayCredentialsOverride | None,
@@ -126,8 +140,8 @@ def _resolve_credentials(
     client_secret = (
         (override.client_secret if override else None) or settings.ebay_client_secret or ""
     ).strip()
-    env_raw = (override.env if override else settings.ebay_env or "production").lower()
-    env: EbayEnv = "sandbox" if env_raw == "sandbox" else "production"
+    requested_env = (override.env if override else settings.ebay_env or "production").lower()
+    env: EbayEnv = _infer_ebay_env(client_id, client_secret, requested_env)
     marketplace = (
         (override.marketplace_id if override else None) or settings.ebay_marketplace_id or "EBAY_US"
     ).strip()
@@ -378,37 +392,45 @@ def _is_allowed_ebay_image_url(url: str) -> bool:
         parsed = urlparse(url)
     except ValueError:
         return False
-    if parsed.scheme != "https":
+    if parsed.scheme not in ("https", "http"):
         return False
     host = (parsed.hostname or "").lower()
     return any(host == s.lstrip(".") or host.endswith(s) for s in _ALLOWED_EBAY_IMAGE_SUFFIXES)
 
 
 async def _download_ebay_images(urls: list[str], max_images: int = 6) -> list[tuple[str, bytes]]:
-    safe_urls = []
-    seen = set()
+    candidate_pairs: list[tuple[str, str]] = []
+    seen: set[str] = set()
     for raw in urls:
+        if not raw or not _is_allowed_ebay_image_url(raw):
+            continue
         upgraded = _upgrade_ebay_image_url(raw)
-        if upgraded not in seen and _is_allowed_ebay_image_url(upgraded):
-            seen.add(upgraded)
-            safe_urls.append(upgraded)
-        if len(safe_urls) >= max_images:
+        key = upgraded.lower()
+        if key not in seen:
+            seen.add(key)
+            candidate_pairs.append((upgraded, raw))
+        if len(candidate_pairs) >= max_images:
             break
 
-    if not safe_urls:
+    if not candidate_pairs:
         raise RuntimeError("No downloadable eBay gallery images found on this listing.")
 
-    async def _fetch_one(client: httpx.AsyncClient, idx: int, url: str) -> tuple[str, bytes] | None:
-        try:
-            r = await client.get(url)
-            if r.status_code == 200 and r.content and len(r.content) <= 12 * 1024 * 1024:
-                return (f"ebay_photo_{idx + 1}.jpg", r.content)
-        except Exception:
-            return None
+    async def _fetch_one(
+        client: httpx.AsyncClient, idx: int, upgraded: str, original: str
+    ) -> tuple[str, bytes] | None:
+        for url in (upgraded, original):
+            try:
+                r = await client.get(url)
+                if r.status_code == 200 and r.content and len(r.content) <= 12 * 1024 * 1024:
+                    return (f"ebay_photo_{idx + 1}.jpg", r.content)
+            except Exception:
+                continue
         return None
 
     async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-        results = await asyncio.gather(*[_fetch_one(client, i, u) for i, u in enumerate(safe_urls)])
+        results = await asyncio.gather(
+            *[_fetch_one(client, i, up, orig) for i, (up, orig) in enumerate(candidate_pairs)]
+        )
 
     downloaded = [r for r in results if r is not None]
     if not downloaded:

@@ -4,12 +4,19 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.ebay.client import (
+    _infer_ebay_env,
     extract_numismatic_listing_fields,
     parse_ebay_item_identifier,
 )
 from app.main import app
 
 client = TestClient(app)
+
+
+def test_infer_ebay_env_from_keyset() -> None:
+    assert _infer_ebay_env("MyApp-CoinApp-SBX-1234", "SBX-abcd", "production") == "sandbox"
+    assert _infer_ebay_env("MyApp-CoinApp-PRD-1234", "PRD-abcd", "sandbox") == "production"
+    assert _infer_ebay_env("custom-id", "custom-sec", "sandbox") == "sandbox"
 
 
 def test_parse_ebay_item_identifier_formats() -> None:
