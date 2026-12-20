@@ -166,3 +166,39 @@ def test_single_listing_analyze_auto_saves_to_store() -> None:
     assert cached.status_code == 200
     assert cached.json()["primary_ruler"] == "Justinian I"
     assert cached.json()["seller_status"] == "verified"
+
+
+def test_custom_search_query_and_exclude_keywords_filtering() -> None:
+    # Filter to Justinian follis, excluding Nicomedia / Justin II and setting max price $350
+    res = client.post(
+        "/api/ebay/search",
+        json={
+            "query": "Justinian follis",
+            "exclude_keywords": "Nicomedia, lot",
+            "max_price_usd": 350,
+            "credentials": {"use_demo_fixtures": True},
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert "-nicomedia" in body["query"]
+    assert len(body["items"]) == 2
+    assert all("Justinian" in it["title"] and it["price_usd"] <= 350 for it in body["items"])
+
+    # Run batch with the exact same custom query + exclude_keywords
+    batch = client.post(
+        "/api/batch/run",
+        json={
+            "mode": "newest_listings",
+            "batch_size": 10,
+            "query": "solidus",
+            "exclude_keywords": "lot",
+            "provider": "demo",
+            "enable_nomisma_lookup": False,
+            "ebay_credentials": {"use_demo_fixtures": True},
+        },
+    )
+    assert batch.status_code == 200
+    jb = batch.json()
+    assert jb["newly_analyzed"] == 2
+    assert all("Lot" not in o["title"] for o in jb["outcomes"])

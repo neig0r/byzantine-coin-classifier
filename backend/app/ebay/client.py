@@ -527,18 +527,39 @@ def _annotate_checked_status(
     return items
 
 
+def _parse_exclude_terms(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    return [t.strip().lower() for t in re.split(r"[,;\n]+", raw) if t.strip()]
+
+
+def _build_ebay_query_string(query: str, exclude_keywords: str | None) -> str:
+    base = (query or "").strip() or "byzantine coin"
+    excludes = _parse_exclude_terms(exclude_keywords)
+    if not excludes:
+        return base
+    # eBay Browse API supports -word exclusion tokens in q
+    suffix = " ".join(f"-{t}" if " " not in t else f'-"{t}"' for t in excludes)
+    return f"{base} {suffix}".strip()
+
+
 def _search_demo_fixtures(
     req: EbaySearchRequest,
     store: ListingCheckStore | None = None,
 ) -> EbaySearchResponse:
     q = (req.query or "").strip().lower()
-    tokens = [t for t in re.split(r"\W+", q) if len(t) > 1 and t not in ("byzantine", "coin", "coins", "ancient")]
+    # Keep meaningful user query tokens (treat generic default 'byzantine coin' as matching all Byzantine fixtures)
+    raw_tokens = [t for t in re.split(r"\W+", q) if len(t) > 1]
+    tokens = [t for t in raw_tokens if t not in ("byzantine", "coin", "coins", "ancient")]
+    excludes = _parse_exclude_terms(req.exclude_keywords)
 
     matched: list[EbayListingSummary] = []
     for fx in build_demo_ebay_fixtures():
         summary: EbayListingSummary = fx["summary"]
-        haystack = f"{summary.title} {fx['description']} {' '.join(fx['localized_aspects'].values())}".lower()
-        if tokens and not any(t in haystack for t in tokens):
+        haystack = f"{summary.title} {fx['description']} {' '.join(fx['localized_aspects'].values())} {summary.seller_username} {summary.location}".lower()
+        if tokens and not all(t in haystack for t in tokens):
+            continue
+        if excludes and any(ex in haystack for ex in excludes):
             continue
         if req.buying_option and req.buying_option not in summary.buying_options:
             continue
@@ -562,7 +583,7 @@ def _search_demo_fixtures(
 
     return EbaySearchResponse(
         mode="demo_fixtures",
-        query=req.query,
+        query=_build_ebay_query_string(req.query, req.exclude_keywords),
         total_estimated=len(matched),
         items=page,
         notes=[
@@ -584,8 +605,9 @@ async def search_ebay_listings(
         return _search_demo_fixtures(req, active_store)
 
     token = await _get_oauth_token(client_id, client_secret, env)
+    effective_query = _build_ebay_query_string(req.query, req.exclude_keywords)
     params: dict[str, Any] = {
-        "q": req.query.strip() or "byzantine coin",
+        "q": effective_query,
         "limit": req.limit,
         "offset": req.offset,
     }
@@ -620,15 +642,20 @@ async def search_ebay_listings(
         raise RuntimeError(f"eBay Browse Search failed ({resp.status_code}): {resp.text[:250]}")
 
     data = resp.json()
+    excludes = _parse_exclude_terms(req.exclude_keywords)
     summaries = [
         _parse_summary_from_browse_item(item)
         for item in (data.get("itemSummaries") or [])
         if isinstance(item, dict)
     ]
+    if excludes:
+        summaries = [
+            s for s in summaries if not any(ex in s.title.lower() for ex in excludes)
+        ]
     _annotate_checked_status(summaries, active_store)
     return EbaySearchResponse(
         mode="live",
-        query=req.query,
+        query=effective_query,
         total_estimated=int(data.get("total") or len(summaries)),
         items=summaries,
         notes=[],

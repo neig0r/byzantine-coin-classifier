@@ -64,6 +64,7 @@ class EbayListingSummary(BaseModel):
 
 class EbaySearchRequest(BaseModel):
     query: str = "byzantine coin"
+    exclude_keywords: str | None = None
     category_id: str | None = "4734"  # eBay: Coins: Ancient > Byzantine (300-1400 AD)
     min_price_usd: float | None = Field(default=None, ge=0.0)
     max_price_usd: float | None = Field(default=None, ge=0.0)
@@ -157,6 +158,7 @@ class BatchRunRequest(BaseModel):
     mode: BatchMode = "ending_auctions"
     batch_size: int = Field(default=10, ge=1, le=50)
     query: str = "byzantine coin"
+    exclude_keywords: str | None = None
     category_id: str | None = "4734"
     min_price_usd: float | None = Field(default=None, ge=0.0)
     max_price_usd: float | None = Field(default=None, ge=0.0)

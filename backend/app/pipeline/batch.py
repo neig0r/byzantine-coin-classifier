@@ -57,6 +57,7 @@ async def _execute_batch_job(
             search_res = await search_ebay_listings(
                 EbaySearchRequest(
                     query=req.query,
+                    exclude_keywords=req.exclude_keywords,
                     category_id=req.category_id,
                     min_price_usd=req.min_price_usd,
                     max_price_usd=req.max_price_usd,

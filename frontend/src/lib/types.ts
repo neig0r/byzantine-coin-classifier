@@ -378,6 +378,7 @@ export interface EbayListingSummary {
 
 export interface EbaySearchRequest {
   query: string;
+  exclude_keywords?: string | null;
   category_id?: string | null;
   min_price_usd?: number | null;
   max_price_usd?: number | null;
@@ -468,6 +469,7 @@ export interface BatchRunRequest {
   mode: BatchMode;
   batch_size: number;
   query: string;
+  exclude_keywords?: string | null;
   category_id?: string | null;
   min_price_usd?: number | null;
   max_price_usd?: number | null;

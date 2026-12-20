@@ -32,12 +32,26 @@ interface EbayAuditPanelProps {
   onOpenSettings: () => void;
 }
 
-const PRESET_QUERIES = [
-  { label: "All Byzantine", q: "byzantine coin" },
-  { label: "Justinian Follis", q: "Justinian follis" },
-  { label: "Gold Solidus", q: "byzantine gold solidus" },
-  { label: "Scyphate Trachy", q: "byzantine trachy" },
-  { label: "Misattribution Test", q: "Justin II Nicomedia" },
+const PRESET_FILTERS: {
+  label: string;
+  query: string;
+  exclude: string;
+  categoryId: string;
+}[] = [
+  { label: "All Byzantine", query: "byzantine coin", exclude: "", categoryId: "4734" },
+  { label: "Justinian Follis", query: "Justinian follis", exclude: "replica, copy", categoryId: "4734" },
+  { label: "Gold Solidus", query: "solidus CONOB", exclude: "replica, copy", categoryId: "4734" },
+  { label: "Scyphate Trachy", query: "trachy", exclude: "replica", categoryId: "4734" },
+  { label: "No Lots / Replicas", query: "byzantine coin", exclude: "lot, replica, copy", categoryId: "4734" },
+  { label: "Misattribution Test", query: "Justin II Nicomedia", exclude: "", categoryId: "4734" },
+];
+
+const EBAY_CATEGORY_OPTIONS = [
+  { id: "4734", label: "Byzantine Coins (#4734)" },
+  { id: "4732", label: "All Ancient Coins (#4732)" },
+  { id: "4733", label: "Roman Imperial (#4733)" },
+  { id: "4735", label: "Ancient Greek (#4735)" },
+  { id: "", label: "All eBay Categories (None)" },
 ];
 
 const BATCH_SIZE_PRESETS = [5, 10, 25, 50];
@@ -72,6 +86,15 @@ export function EbayAuditPanel({
   const [fetchingId, setFetchingId] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
 
+  // Unified customizable search & filter state (shared by Batch Runner + Listing Scanner)
+  const [searchQuery, setSearchQuery] = useState("byzantine coin");
+  const [excludeKeywords, setExcludeKeywords] = useState("");
+  const [categoryId, setCategoryId] = useState("4734");
+  const [minPrice, setMinPrice] = useState("");
+  const [maxPrice, setMaxPrice] = useState("");
+  const [sort, setSort] = useState<EbaySort>("endingSoonest");
+  const [auctionsOnly, setAuctionsOnly] = useState(false);
+
   // Batch runner state
   const [batchMode, setBatchMode] = useState<BatchMode>("ending_auctions");
   const [batchSize, setBatchSize] = useState<number>(10);
@@ -80,16 +103,10 @@ export function EbayAuditPanel({
   const [activeJob, setActiveJob] = useState<BatchJobStatus | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Search scanner state
-  const [searchQuery, setSearchQuery] = useState("byzantine coin");
-  const [minPrice, setMinPrice] = useState("");
-  const [maxPrice, setMaxPrice] = useState("");
-  const [sort, setSort] = useState<EbaySort>("endingSoonest");
-  const [auctionsOnly, setAuctionsOnly] = useState(false);
-  const [useByzantineCategory, setUseByzantineCategory] = useState(true);
-
+  // Search results state
   const [searching, setSearching] = useState(false);
   const [searchMode, setSearchMode] = useState<"live" | "demo_fixtures">("demo_fixtures");
+  const [effectiveQueryEcho, setEffectiveQueryEcho] = useState("byzantine coin");
   const [searchNotes, setSearchNotes] = useState<string[]>([]);
   const [items, setItems] = useState<EbayListingSummary[]>([]);
   const [totalEstimated, setTotalEstimated] = useState(0);
@@ -101,24 +118,41 @@ export function EbayAuditPanel({
         (ebayCredentials.client_secret || ebayStatus?.client_secret_configured)
     );
 
-  const runSearch = async (overrideQuery?: string) => {
+  const runSearch = async (overrides?: {
+    query?: string;
+    exclude?: string;
+    categoryId?: string;
+    minPrice?: string;
+    maxPrice?: string;
+    sort?: EbaySort;
+    auctionsOnly?: boolean;
+  }) => {
     setLocalError(null);
     setSearching(true);
     try {
-      const q = overrideQuery !== undefined ? overrideQuery : searchQuery;
+      const q = overrides?.query !== undefined ? overrides.query : searchQuery;
+      const ex = overrides?.exclude !== undefined ? overrides.exclude : excludeKeywords;
+      const cat = overrides?.categoryId !== undefined ? overrides.categoryId : categoryId;
+      const minP = overrides?.minPrice !== undefined ? overrides.minPrice : minPrice;
+      const maxP = overrides?.maxPrice !== undefined ? overrides.maxPrice : maxPrice;
+      const srt = overrides?.sort !== undefined ? overrides.sort : sort;
+      const auc = overrides?.auctionsOnly !== undefined ? overrides.auctionsOnly : auctionsOnly;
+
       const res = await searchEbayListings({
-        query: q,
-        category_id: useByzantineCategory ? "4734" : null,
-        min_price_usd: minPrice ? Number(minPrice) : null,
-        max_price_usd: maxPrice ? Number(maxPrice) : null,
-        buying_option: auctionsOnly ? "AUCTION" : null,
-        sort,
-        limit: 12,
+        query: q.trim() || "byzantine coin",
+        exclude_keywords: ex.trim() || null,
+        category_id: cat || null,
+        min_price_usd: minP ? Number(minP) : null,
+        max_price_usd: maxP ? Number(maxP) : null,
+        buying_option: auc ? "AUCTION" : null,
+        sort: srt,
+        limit: 16,
         credentials: ebayCredentials,
       });
       setItems(res.items);
       setTotalEstimated(res.total_estimated);
       setSearchMode(res.mode);
+      setEffectiveQueryEcho(res.query);
       setSearchNotes(res.notes);
     } catch (err: unknown) {
       setLocalError(err instanceof Error ? err.message : "eBay search failed.");
@@ -128,16 +162,22 @@ export function EbayAuditPanel({
   };
 
   useEffect(() => {
-    runSearch("byzantine coin");
+    runSearch();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ebayCredentials.client_id, ebayCredentials.use_demo_fixtures, ebayCredentials.env]);
 
-  // Cleanup batch polling on unmount
   useEffect(() => {
     return () => {
       if (pollTimerRef.current) clearInterval(pollTimerRef.current);
     };
   }, []);
+
+  const handleApplyPreset = (p: (typeof PRESET_FILTERS)[number]) => {
+    setSearchQuery(p.query);
+    setExcludeKeywords(p.exclude);
+    setCategoryId(p.categoryId);
+    runSearch({ query: p.query, exclude: p.exclude, categoryId: p.categoryId });
+  };
 
   const handleStartBatch = async () => {
     setLocalError(null);
@@ -153,7 +193,8 @@ export function EbayAuditPanel({
         mode: batchMode,
         batch_size: clampedSize,
         query: searchQuery.trim() || "byzantine coin",
-        category_id: useByzantineCategory ? "4734" : null,
+        exclude_keywords: excludeKeywords.trim() || null,
+        category_id: categoryId || null,
         min_price_usd: minPrice ? Number(minPrice) : null,
         max_price_usd: maxPrice ? Number(maxPrice) : null,
         skip_checked: skipChecked,
@@ -219,7 +260,10 @@ export function EbayAuditPanel({
   const batchProgressPct = activeJob
     ? activeJob.status === "completed"
       ? 100
-      : Math.min(95, Math.round((batchProcessed / Math.max(1, activeJob.requested_batch_size)) * 100))
+      : Math.min(
+          95,
+          Math.round((batchProcessed / Math.max(1, activeJob.requested_batch_size)) * 100)
+        )
     : 0;
 
   return (
@@ -265,7 +309,7 @@ export function EbayAuditPanel({
         </div>
       )}
 
-      {/* Phase 3: Batch Analysis Trigger (Up to 50 Next Auctions or 50 Newest Listings) */}
+      {/* Unified Custom Query Filter & Batch Runner */}
       <section className="plate plate-pad batch-runner-card" style={{ marginBottom: 22 }}>
         <div
           style={{
@@ -278,14 +322,13 @@ export function EbayAuditPanel({
           }}
         >
           <div>
-            <div className="spec-k">Batch Analysis Queue · Persistent Deduplication</div>
+            <div className="spec-k">Custom Search Filter &amp; Batch Queue (Up to 50)</div>
             <h2 style={{ fontSize: "1.45rem", fontWeight: 600 }}>
-              Analyze Next Batch of Byzantine Listings (Up to 50)
+              Filter Byzantine Listings &amp; Run Next Batch
             </h2>
             <p style={{ margin: "4px 0 0", fontSize: "0.85rem", color: "var(--ink-secondary)" }}>
-              Automatically scans upcoming Byzantine auctions by end time or newest listings, skips
-              offers already in your check store, and saves every dossier to{" "}
-              <strong>Past Results</strong>.
+              Customize your eBay search query, excluded terms, category, and price range below—it
+              drives both the live preview grid and the deduplicated batch analyzer.
             </p>
           </div>
           <button
@@ -298,10 +341,115 @@ export function EbayAuditPanel({
           </button>
         </div>
 
-        <div className="batch-controls-grid">
+        {/* Preset Filter Chips */}
+        <div className="ebay-preset-row">
+          {PRESET_FILTERS.map((p) => (
+            <button
+              key={p.label}
+              type="button"
+              className={`btn btn-sm ${
+                searchQuery === p.query && excludeKeywords === p.exclude
+                  ? "btn-primary"
+                  : "btn-secondary"
+              }`}
+              onClick={() => handleApplyPreset(p)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Custom Query, Exclusions, Category, Price Form */}
+        <form
+          className="form-grid"
+          style={{ alignItems: "end", marginBottom: 16 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            runSearch();
+          }}
+        >
+          <div className="field" style={{ gridColumn: "span 2" }}>
+            <label htmlFor="ebay-search-query">Custom Search Query</label>
+            <input
+              id="ebay-search-query"
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="e.g. Justinian follis, solidus CONOB, SB 163, Heraclius..."
+            />
+          </div>
+          <div className="field" style={{ gridColumn: "span 2" }}>
+            <label htmlFor="ebay-exclude-keywords">Exclude Keywords (comma-separated)</label>
+            <input
+              id="ebay-exclude-keywords"
+              type="text"
+              value={excludeKeywords}
+              onChange={(e) => setExcludeKeywords(e.target.value)}
+              placeholder="e.g. replica, copy, lot, reproduction"
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="ebay-category-select">eBay Category</label>
+            <select
+              id="ebay-category-select"
+              value={categoryId}
+              onChange={(e) => setCategoryId(e.target.value)}
+            >
+              {EBAY_CATEGORY_OPTIONS.map((c) => (
+                <option key={c.id || "all"} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="ebay-min-price">Min USD</label>
+            <input
+              id="ebay-min-price"
+              type="number"
+              min="0"
+              placeholder="0"
+              value={minPrice}
+              onChange={(e) => setMinPrice(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="ebay-max-price">Max USD</label>
+            <input
+              id="ebay-max-price"
+              type="number"
+              min="0"
+              placeholder="Any"
+              value={maxPrice}
+              onChange={(e) => setMaxPrice(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <button
+              id="ebay-run-search-btn"
+              type="submit"
+              className="btn btn-secondary"
+              disabled={searching}
+            >
+              {searching ? (
+                <>
+                  <span className="spinner" /> Filtering...
+                </>
+              ) : (
+                "Apply Filter"
+              )}
+            </button>
+          </div>
+        </form>
+
+        {/* Batch Mode & Size Controls */}
+        <div
+          className="batch-controls-grid"
+          style={{ paddingTop: 14, borderTop: "1px solid var(--border-subtle)" }}
+        >
           <div>
             <div className="spec-k" style={{ marginBottom: 6 }}>
-              Selection Order
+              Batch Selection Order
             </div>
             <div className="batch-mode-toggle" role="radiogroup" aria-label="Batch selection order">
               <button
@@ -385,9 +533,8 @@ export function EbayAuditPanel({
               Skip already-checked listings (avoid redoing work)
             </label>
             <span style={{ color: "var(--ink-muted)" }}>
-              Filter: <strong className="font-mono">&quot;{searchQuery || "byzantine coin"}&quot;</strong>
-              {useByzantineCategory ? " · Cat #4734" : ""} · Engine:{" "}
-              <strong className="font-mono">{activeProvider}</strong>
+              Active Query: <strong className="font-mono">{effectiveQueryEcho}</strong>
+              {categoryId ? ` · Cat #${categoryId}` : ""}
             </span>
           </div>
 
@@ -442,14 +589,20 @@ export function EbayAuditPanel({
                   Scanned: <strong>{activeJob.candidates_scanned}</strong>
                 </span>
                 <span>
-                  Newly Analyzed: <strong style={{ color: "var(--status-pass-ink)" }}>{activeJob.newly_analyzed}</strong>
+                  Newly Analyzed:{" "}
+                  <strong style={{ color: "var(--status-pass-ink)" }}>
+                    {activeJob.newly_analyzed}
+                  </strong>
                 </span>
                 <span>
                   Skipped (Cached): <strong>{activeJob.skipped_cached}</strong>
                 </span>
                 {activeJob.failed_count > 0 && (
                   <span>
-                    Failed: <strong style={{ color: "var(--status-danger-ink)" }}>{activeJob.failed_count}</strong>
+                    Failed:{" "}
+                    <strong style={{ color: "var(--status-danger-ink)" }}>
+                      {activeJob.failed_count}
+                    </strong>
                   </span>
                 )}
               </div>
@@ -532,11 +685,6 @@ export function EbayAuditPanel({
         <h2 style={{ fontSize: "1.45rem", fontWeight: 600, marginBottom: 6 }}>
           Paste an eBay listing URL or Item ID
         </h2>
-        <p style={{ margin: "0 0 14px", fontSize: "0.86rem", color: "var(--ink-secondary)" }}>
-          Pulls high-res gallery photographs, seller feedback, asking price, item specifics, and
-          stated weight/diameter—then splits coin regions and saves the outcome to Past Results.
-        </p>
-
         <form
           className="ebay-url-form"
           onSubmit={(e) => {
@@ -570,95 +718,50 @@ export function EbayAuditPanel({
         </form>
       </section>
 
-      {/* eBay Search Scanner */}
+      {/* Matching Listings Grid */}
       <section className="plate plate-pad">
         <div
           style={{
             display: "flex",
             justifyContent: "space-between",
-            alignItems: "baseline",
+            alignItems: "center",
             gap: 12,
             flexWrap: "wrap",
-            marginBottom: 12,
+            marginBottom: 14,
           }}
         >
           <div>
-            <div className="spec-k">Byzantine Offer Scanner</div>
+            <div className="spec-k">Matching Listings Preview</div>
             <h2 style={{ fontSize: "1.45rem", fontWeight: 600 }}>
-              Browse eBay Byzantine Coin Listings
+              {searching
+                ? "Scanning..."
+                : `${items.length} Listing${items.length === 1 ? "" : "s"} Matched${totalEstimated > items.length ? ` (of ${totalEstimated.toLocaleString()})` : ""}`}
             </h2>
           </div>
-          <span className="font-mono" style={{ fontSize: "0.78rem", color: "var(--ink-muted)" }}>
-            {searching
-              ? "Scanning..."
-              : `${items.length} shown${totalEstimated > items.length ? ` of ${totalEstimated.toLocaleString()}` : ""} · ${searchMode === "live" ? "Live eBay" : "Demo Fixtures"}`}
-          </span>
-        </div>
 
-        {/* Preset Query Chips */}
-        <div className="ebay-preset-row">
-          {PRESET_QUERIES.map((p) => (
-            <button
-              key={p.q}
-              type="button"
-              className={`btn btn-sm ${searchQuery === p.q ? "btn-primary" : "btn-secondary"}`}
-              onClick={() => {
-                setSearchQuery(p.q);
-                runSearch(p.q);
-              }}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Search Controls */}
-        <form
-          className="form-grid"
-          style={{ alignItems: "end", marginBottom: 14 }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            runSearch();
-          }}
-        >
-          <div className="field" style={{ gridColumn: "span 2" }}>
-            <label htmlFor="ebay-search-query">Search Keywords</label>
-            <input
-              id="ebay-search-query"
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="e.g. Justinian follis, Heraclius solidus, SB 163..."
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="ebay-min-price">Min USD</label>
-            <input
-              id="ebay-min-price"
-              type="number"
-              min="0"
-              placeholder="0"
-              value={minPrice}
-              onChange={(e) => setMinPrice(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="ebay-max-price">Max USD</label>
-            <input
-              id="ebay-max-price"
-              type="number"
-              min="0"
-              placeholder="Any"
-              value={maxPrice}
-              onChange={(e) => setMaxPrice(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="ebay-sort">Sort Order</label>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "0.82rem", cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={auctionsOnly}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setAuctionsOnly(next);
+                  runSearch({ auctionsOnly: next });
+                }}
+              />
+              Auctions only
+            </label>
             <select
               id="ebay-sort"
+              aria-label="Sort listings"
+              className="history-sort-select"
               value={sort}
-              onChange={(e) => setSort(e.target.value as EbaySort)}
+              onChange={(e) => {
+                const next = e.target.value as EbaySort;
+                setSort(next);
+                runSearch({ sort: next });
+              }}
             >
               <option value="endingSoonest">Auctions: Ending Soonest</option>
               <option value="newlyListed">Newly Listed</option>
@@ -667,59 +770,14 @@ export function EbayAuditPanel({
               <option value="-price">Price: High → Low</option>
             </select>
           </div>
-          <div className="field">
-            <button
-              id="ebay-run-search-btn"
-              type="submit"
-              className="btn btn-primary"
-              disabled={searching}
-            >
-              {searching ? (
-                <>
-                  <span className="spinner" /> Scanning
-                </>
-              ) : (
-                "Scan Offers"
-              )}
-            </button>
-          </div>
-        </form>
-
-        <div
-          style={{
-            marginBottom: 16,
-            fontSize: "0.8rem",
-            color: "var(--ink-secondary)",
-            display: "flex",
-            gap: 18,
-            flexWrap: "wrap",
-          }}
-        >
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
-            <input
-              type="checkbox"
-              checked={useByzantineCategory}
-              onChange={(e) => setUseByzantineCategory(e.target.checked)}
-            />
-            Restrict live search to eBay Ancient Byzantine Coins (#4734)
-          </label>
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
-            <input
-              type="checkbox"
-              checked={auctionsOnly}
-              onChange={(e) => setAuctionsOnly(e.target.checked)}
-            />
-            Auctions only
-          </label>
         </div>
 
         {searchNotes.length > 0 && (
           <div style={{ fontSize: "0.78rem", color: "var(--ink-muted)", marginBottom: 14 }}>
-            {searchNotes.join(" ")}
+            {searchNotes.join(" ")} · Mode: <strong>{searchMode === "live" ? "Live eBay" : "Demo Fixtures"}</strong>
           </div>
         )}
 
-        {/* Listing Results Grid */}
         {items.length === 0 && !searching ? (
           <div
             style={{
@@ -731,7 +789,8 @@ export function EbayAuditPanel({
               border: "1px solid var(--border-subtle)",
             }}
           >
-            No listings matched your filter. Try broader keywords or clear the price bounds.
+            No listings matched your query &quot;{effectiveQueryEcho}&quot;. Try broadening keywords
+            or clearing price/exclusion filters.
           </div>
         ) : (
           <div className="ebay-results-grid">
@@ -764,7 +823,8 @@ export function EbayAuditPanel({
                     )}
                     {item.already_checked ? (
                       <span className="ebay-checked-pill">
-                        ✓ CHECKED · {(item.cached_seller_status || item.cached_risk_level || "SAVED").toUpperCase()}
+                        ✓ CHECKED ·{" "}
+                        {(item.cached_seller_status || item.cached_risk_level || "SAVED").toUpperCase()}
                       </span>
                     ) : item.is_demo_fixture ? (
                       <span className="ebay-fixture-pill">
@@ -830,7 +890,6 @@ export function EbayAuditPanel({
                             className="btn btn-secondary btn-sm"
                             disabled={Boolean(fetchingId)}
                             onClick={() => handleAuditTarget(key)}
-                            title="Re-fetch and re-audit"
                           >
                             Re-audit
                           </button>
@@ -858,7 +917,6 @@ export function EbayAuditPanel({
                         target="_blank"
                         rel="noreferrer"
                         className="btn btn-secondary btn-sm"
-                        title="Open on eBay"
                       >
                         eBay ↗
                       </a>
