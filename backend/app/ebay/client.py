@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 import httpx
 
 from app.config import Settings
-from app.ebay.fixtures import DEMO_EBAY_FIXTURES
+from app.ebay.fixtures import build_demo_ebay_fixtures
 from app.pipeline.triage import triage_uploaded_images
 from app.schemas.coin import PhysicalSpecsInput, SellerListingInput
 from app.schemas.ebay import (
@@ -24,6 +24,7 @@ from app.schemas.ebay import (
     EbaySearchResponse,
     EbayStatusResponse,
 )
+from app.store.sqlite_store import ListingCheckStore, get_check_store
 
 # In-memory OAuth2 application token cache keyed by (env, client_id)
 _TOKEN_CACHE: dict[tuple[str, str], tuple[str, float]] = {}
@@ -501,19 +502,45 @@ def _parse_summary_from_browse_item(raw: dict[str, Any]) -> EbayListingSummary:
         buying_options=[str(b) for b in (raw.get("buyingOptions") or [])],
         condition=str(raw.get("condition") or ""),
         location=loc_str,
+        item_end_date=raw.get("itemEndDate") or None,
+        item_creation_date=raw.get("itemCreationDate") or raw.get("itemOriginDate") or None,
         is_demo_fixture=False,
     )
 
 
-def _search_demo_fixtures(req: EbaySearchRequest) -> EbaySearchResponse:
+def _annotate_checked_status(
+    items: list[EbayListingSummary],
+    store: ListingCheckStore | None,
+) -> list[EbayListingSummary]:
+    if not items or store is None:
+        return items
+    keys = [i.legacy_item_id or i.item_id for i in items]
+    meta = store.get_checked_metadata(keys)
+    for item in items:
+        key = item.legacy_item_id or item.item_id
+        hit = meta.get(key)
+        if hit:
+            item.already_checked = True
+            item.last_checked_at = hit["checked_at"]
+            item.cached_risk_level = hit["risk_level"]
+            item.cached_seller_status = hit["seller_status"]
+    return items
+
+
+def _search_demo_fixtures(
+    req: EbaySearchRequest,
+    store: ListingCheckStore | None = None,
+) -> EbaySearchResponse:
     q = (req.query or "").strip().lower()
     tokens = [t for t in re.split(r"\W+", q) if len(t) > 1 and t not in ("byzantine", "coin", "coins", "ancient")]
 
     matched: list[EbayListingSummary] = []
-    for fx in DEMO_EBAY_FIXTURES:
+    for fx in build_demo_ebay_fixtures():
         summary: EbayListingSummary = fx["summary"]
         haystack = f"{summary.title} {fx['description']} {' '.join(fx['localized_aspects'].values())}".lower()
         if tokens and not any(t in haystack for t in tokens):
+            continue
+        if req.buying_option and req.buying_option not in summary.buying_options:
             continue
         if req.min_price_usd is not None and (summary.price_usd or 0) < req.min_price_usd:
             continue
@@ -525,14 +552,21 @@ def _search_demo_fixtures(req: EbaySearchRequest) -> EbaySearchResponse:
         matched.sort(key=lambda x: x.price_usd or 0.0)
     elif req.sort == "-price":
         matched.sort(key=lambda x: x.price_usd or 0.0, reverse=True)
+    elif req.sort == "endingSoonest":
+        matched.sort(key=lambda x: x.item_end_date or "9999-12-31T00:00:00Z")
+    elif req.sort == "newlyListed":
+        matched.sort(key=lambda x: x.item_creation_date or "", reverse=True)
+
+    page = matched[req.offset : req.offset + req.limit]
+    _annotate_checked_status(page, store)
 
     return EbaySearchResponse(
         mode="demo_fixtures",
         query=req.query,
         total_estimated=len(matched),
-        items=matched[: req.limit],
+        items=page,
         notes=[
-            "Showing offline Demo eBay Fixtures. Add EBAY_CLIENT_ID (App ID) in eBay Settings or backend .env to scan live eBay Byzantine listings."
+            "Showing offline Demo eBay Fixtures with simulated upcoming auction end times and recent listing timestamps."
         ],
     )
 
@@ -540,17 +574,20 @@ def _search_demo_fixtures(req: EbaySearchRequest) -> EbaySearchResponse:
 async def search_ebay_listings(
     req: EbaySearchRequest,
     settings: Settings,
+    store: ListingCheckStore | None = None,
 ) -> EbaySearchResponse:
+    active_store = store or get_check_store()
     client_id, client_secret, env, marketplace, force_demo = _resolve_credentials(
         settings, req.credentials
     )
     if force_demo or not (client_id and client_secret):
-        return _search_demo_fixtures(req)
+        return _search_demo_fixtures(req, active_store)
 
     token = await _get_oauth_token(client_id, client_secret, env)
     params: dict[str, Any] = {
         "q": req.query.strip() or "byzantine coin",
         "limit": req.limit,
+        "offset": req.offset,
     }
     if req.category_id:
         params["category_ids"] = req.category_id
@@ -558,6 +595,8 @@ async def search_ebay_listings(
         params["sort"] = req.sort
 
     filters: list[str] = []
+    if req.buying_option:
+        filters.append(f"buyingOptions:{{{req.buying_option}}}")
     if req.min_price_usd is not None or req.max_price_usd is not None:
         lo = "" if req.min_price_usd is None else f"{req.min_price_usd:.0f}"
         hi = "" if req.max_price_usd is None else f"{req.max_price_usd:.0f}"
@@ -586,6 +625,7 @@ async def search_ebay_listings(
         for item in (data.get("itemSummaries") or [])
         if isinstance(item, dict)
     ]
+    _annotate_checked_status(summaries, active_store)
     return EbaySearchResponse(
         mode="live",
         query=req.query,
@@ -600,7 +640,7 @@ def _fetch_demo_fixture(
     settings: Settings,
 ) -> EbayFetchedListing | None:
     digits = re.sub(r"\D", "", legacy_or_rest_id)
-    for fx in DEMO_EBAY_FIXTURES:
+    for fx in build_demo_ebay_fixtures():
         summary: EbayListingSummary = fx["summary"]
         if summary.legacy_item_id == digits or summary.item_id == legacy_or_rest_id:
             sample_path = settings.samples_dir / fx["sample_filename"]

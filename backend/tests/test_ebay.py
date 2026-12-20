@@ -74,7 +74,7 @@ def test_ebay_status_and_search_demo_fixtures() -> None:
     assert search.status_code == 200
     sbody = search.json()
     assert sbody["mode"] == "demo_fixtures"
-    assert len(sbody["items"]) == 4
+    assert len(sbody["items"]) == 6
     prices = [i["price_usd"] for i in sbody["items"]]
     assert prices == sorted(prices)
 

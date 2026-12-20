@@ -9,11 +9,18 @@ from app.cv.detector import crop_normalized_region
 from app.ebay.client import (
     fetch_ebay_listing,
     get_ebay_status,
+    parse_ebay_item_identifier,
     search_ebay_listings,
 )
 from app.llm.factory import list_providers
 from app.numismatics.lookup import search_catalog
 from app.pipeline.analyzer import analyze_coin_groups
+from app.pipeline.batch import (
+    get_batch_job,
+    list_batch_jobs,
+    run_batch_sync,
+    start_batch_background,
+)
 from app.pipeline.triage import triage_uploaded_images
 from app.schemas.coin import (
     AnalyzeRequest,
@@ -27,12 +34,19 @@ from app.schemas.coin import (
     SellerListingInput,
 )
 from app.schemas.ebay import (
+    BatchJobStatus,
+    BatchRunRequest,
     EbayFetchedListing,
     EbayFetchItemRequest,
+    EbayListingSummary,
     EbaySearchRequest,
     EbaySearchResponse,
     EbayStatusResponse,
+    HistorySortBy,
+    StoredChecksListResponse,
+    StoredListingCheckDetail,
 )
+from app.store.sqlite_store import get_check_store
 
 router = APIRouter(prefix="/api", tags=["coins"])
 
@@ -210,11 +224,56 @@ async def analyze(
     if not req.groups:
         raise HTTPException(status_code=400, detail="Provide at least one coin group to analyze.")
     try:
-        return await analyze_coin_groups(req, settings)
+        response = await analyze_coin_groups(req, settings)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    # Persist check outcome into SQLite store when analyzing an eBay listing (avoids redoing work later)
+    try:
+        if req.ebay_item_context and response.reports:
+            ctx = req.ebay_item_context
+            item = EbayListingSummary.model_validate(ctx.get("item") or ctx)
+            key = item.legacy_item_id or item.item_id
+            if key:
+                get_check_store().save_outcome(
+                    listing_key=key,
+                    item=item,
+                    reports=response.reports,
+                    source_mode=str(ctx.get("mode") or ("demo_fixtures" if item.is_demo_fixture else "live")),
+                )
+        elif response.reports and req.groups[0].seller_listing and req.groups[0].seller_listing.listing_url:
+            sl = req.groups[0].seller_listing
+            try:
+                _, ident = parse_ebay_item_identifier(sl.listing_url or "")
+                item = EbayListingSummary(
+                    item_id=f"v1|{ident}|0" if "|" not in ident else ident,
+                    legacy_item_id=ident.split("|")[1] if "|" in ident else ident,
+                    title=sl.title or f"eBay Listing #{ident}",
+                    price_usd=sl.asking_price_usd,
+                    item_web_url=sl.listing_url or "",
+                    thumbnail_url=(
+                        response.reports[0].region_thumbnails[0].crop_data_url
+                        if response.reports[0].region_thumbnails
+                        else ""
+                    ),
+                    seller_username=sl.seller_name or "",
+                    seller_feedback_pct=sl.seller_feedback_pct,
+                )
+                get_check_store().save_outcome(
+                    listing_key=item.legacy_item_id or item.item_id,
+                    item=item,
+                    reports=response.reports,
+                    source_mode="manual",
+                )
+            except ValueError:
+                pass
+    except Exception:
+        # Never fail an analysis response due to optional history caching
+        pass
+
+    return response
 
 
 @router.get("/catalog/search", response_model=CatalogSearchResponse)
@@ -240,7 +299,7 @@ async def ebay_search(
     settings: Settings = Depends(get_settings),
 ) -> EbaySearchResponse:
     try:
-        return await search_ebay_listings(req, settings)
+        return await search_ebay_listings(req, settings, store=get_check_store())
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -258,4 +317,75 @@ async def ebay_fetch_item(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+# ---------- Phase 3: Persistent Check Store & Batch Analysis Endpoints ----------
+
+
+@router.get("/checks", response_model=StoredChecksListResponse)
+def list_stored_checks(
+    sort_by: HistorySortBy = Query(default="checked_at"),
+    order: str = Query(default="desc", pattern="^(asc|desc)$"),
+    risk_level: str | None = Query(default=None),
+    seller_status: str | None = Query(default=None),
+    auctions_only: bool = Query(default=False),
+    q: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> StoredChecksListResponse:
+    return get_check_store().list_checks(
+        sort_by=sort_by,
+        order=order,
+        risk_level=risk_level,
+        seller_status=seller_status,
+        auctions_only=auctions_only,
+        search=q,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/checks/{listing_key}", response_model=StoredListingCheckDetail)
+def get_stored_check(listing_key: str) -> StoredListingCheckDetail:
+    item = get_check_store().get_check(listing_key)
+    if item is None:
+        raise HTTPException(status_code=404, detail=f"No cached check outcome found for listing '{listing_key}'.")
+    return item
+
+
+@router.delete("/checks/{listing_key}")
+def delete_stored_check(listing_key: str) -> dict:
+    deleted = get_check_store().delete_check(listing_key)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Listing '{listing_key}' not found in check store.")
+    return {"deleted": True, "listing_key": listing_key}
+
+
+@router.post("/batch/start", response_model=BatchJobStatus)
+async def start_batch(
+    req: BatchRunRequest,
+    settings: Settings = Depends(get_settings),
+) -> BatchJobStatus:
+    return start_batch_background(req, settings, store=get_check_store())
+
+
+@router.post("/batch/run", response_model=BatchJobStatus)
+async def run_batch(
+    req: BatchRunRequest,
+    settings: Settings = Depends(get_settings),
+) -> BatchJobStatus:
+    return await run_batch_sync(req, settings, store=get_check_store())
+
+
+@router.get("/batch/jobs", response_model=list[BatchJobStatus])
+def get_recent_batch_jobs() -> list[BatchJobStatus]:
+    return list_batch_jobs()
+
+
+@router.get("/batch/jobs/{job_id}", response_model=BatchJobStatus)
+def get_batch_job_status(job_id: str) -> BatchJobStatus:
+    job = get_batch_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"Batch job '{job_id}' not found.")
+    return job
 

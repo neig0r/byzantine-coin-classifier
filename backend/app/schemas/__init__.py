@@ -26,6 +26,9 @@ from app.schemas.coin import (
     SourceImageInfo,
 )
 from app.schemas.ebay import (
+    BatchItemOutcome,
+    BatchJobStatus,
+    BatchRunRequest,
     EbayCredentialsOverride,
     EbayFetchedListing,
     EbayFetchItemRequest,
@@ -33,6 +36,10 @@ from app.schemas.ebay import (
     EbaySearchRequest,
     EbaySearchResponse,
     EbayStatusResponse,
+    StoredChecksListResponse,
+    StoredChecksStats,
+    StoredListingCheckDetail,
+    StoredListingCheckSummary,
 )
 
 __all__ = [
@@ -40,6 +47,9 @@ __all__ = [
     "AnalyzeResponse",
     "AuthenticityAssessment",
     "AttributionResult",
+    "BatchItemOutcome",
+    "BatchJobStatus",
+    "BatchRunRequest",
     "BoundingBox",
     "CatalogRef",
     "CatalogSearchResponse",
@@ -68,4 +78,8 @@ __all__ = [
     "SellerListingInput",
     "SellerVerificationResult",
     "SourceImageInfo",
+    "StoredChecksListResponse",
+    "StoredChecksStats",
+    "StoredListingCheckDetail",
+    "StoredListingCheckSummary",
 ]

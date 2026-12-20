@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     max_upload_mb: int = 20
     enable_nomisma_lookup: bool = True
+    db_path: str = ""
 
     @property
     def cors_origin_list(self) -> list[str]:
@@ -39,6 +40,12 @@ class Settings(BaseSettings):
     @property
     def samples_dir(self) -> Path:
         return Path(__file__).resolve().parent / "samples"
+
+    @property
+    def resolved_db_path(self) -> Path:
+        if self.db_path.strip():
+            return Path(self.db_path).expanduser().resolve()
+        return Path(__file__).resolve().parent.parent / "data" / "nomisma_checks.db"
 
 
 @lru_cache

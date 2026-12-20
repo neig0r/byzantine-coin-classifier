@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { CatalogDrawer } from "@/components/CatalogDrawer";
 import { EbayAuditPanel } from "@/components/EbayAuditPanel";
 import { Header, type AppStage } from "@/components/Header";
+import { HistoryView } from "@/components/HistoryView";
 import { ProviderDrawer } from "@/components/ProviderDrawer";
 import { ReportView } from "@/components/ReportView";
 import { TriageStudio } from "@/components/TriageStudio";
@@ -12,9 +13,12 @@ import {
   analyzeCoins,
   detectSampleSpecimen,
   detectUploadedFiles,
+  fetchEbayItem,
   fetchEbayStatus,
   fetchProviders,
   fetchSamples,
+  fetchStoredCheckDetail,
+  fetchStoredChecks,
 } from "@/lib/api";
 import type {
   CoinAnalysisReport,
@@ -22,6 +26,7 @@ import type {
   DetectedRegion,
   EbayCredentialsOverride,
   EbayFetchedListing,
+  EbayListingSummary,
   EbayStatusResponse,
   PhysicalSpecsInput,
   ProviderInfo,
@@ -54,6 +59,10 @@ export default function HomePage() {
   const [providerDrawerOpen, setProviderDrawerOpen] = useState(false);
   const [catalogDrawerOpen, setCatalogDrawerOpen] = useState(false);
 
+  // History counter & refresh trigger
+  const [historyCount, setHistoryCount] = useState(0);
+  const [historyRefreshToken, setHistoryRefreshToken] = useState(0);
+
   // Samples & workflow state
   const [samples, setSamples] = useState<SampleCoinSpec[]>([]);
   const [detecting, setDetecting] = useState(false);
@@ -63,6 +72,10 @@ export default function HomePage() {
   const [sources, setSources] = useState<SourceImageInfo[]>([]);
   const [regions, setRegions] = useState<DetectedRegion[]>([]);
   const [triageNotes, setTriageNotes] = useState<string[]>([]);
+  const [activeEbayContext, setActiveEbayContext] = useState<{
+    mode: string;
+    item: EbayListingSummary;
+  } | null>(null);
 
   const [physicalSpecs, setPhysicalSpecs] = useState<PhysicalSpecsInput>({});
   const [sellerListing, setSellerListing] = useState<SellerListingInput>({
@@ -72,10 +85,21 @@ export default function HomePage() {
   const [reports, setReports] = useState<CoinAnalysisReport[]>([]);
   const [reportWarnings, setReportWarnings] = useState<string[]>([]);
 
+  const refreshHistoryCount = () => {
+    fetchStoredChecks({ limit: 1 })
+      .then((res) => setHistoryCount(res.stats.total_checked))
+      .catch(() => {});
+  };
+
   useEffect(() => {
     let active = true;
-    Promise.all([fetchProviders(), fetchSamples(), fetchEbayStatus()])
-      .then(([provRes, sampleList, ebayRes]) => {
+    Promise.all([
+      fetchProviders(),
+      fetchSamples(),
+      fetchEbayStatus(),
+      fetchStoredChecks({ limit: 1 }),
+    ])
+      .then(([provRes, sampleList, ebayRes, checksRes]) => {
         if (!active) return;
         setProviders(provRes.providers);
         const def =
@@ -87,6 +111,7 @@ export default function HomePage() {
         }
         setSamples(sampleList);
         setEbayStatus(ebayRes);
+        setHistoryCount(checksRes.stats.total_checked);
       })
       .catch((err: unknown) => {
         if (active) {
@@ -110,6 +135,7 @@ export default function HomePage() {
       setSources(res.sources);
       setRegions(res.regions);
       setTriageNotes(res.notes);
+      setActiveEbayContext(null);
       setReports([]);
       setStage("triage");
     } catch (err: unknown) {
@@ -129,6 +155,7 @@ export default function HomePage() {
       setSources(res.sources);
       setRegions(res.regions);
       setTriageNotes(res.notes);
+      setActiveEbayContext(null);
       setPhysicalSpecs(sample.default_specs ? { ...sample.default_specs } : {});
       setSellerListing(
         sample.default_listing
@@ -153,6 +180,7 @@ export default function HomePage() {
       ...fetched.notes,
       ...fetched.detection.notes,
     ]);
+    setActiveEbayContext({ mode: fetched.mode, item: fetched.item });
     setPhysicalSpecs(fetched.physical_specs ? { ...fetched.physical_specs } : {});
     setSellerListing(
       fetched.seller_listing
@@ -161,6 +189,41 @@ export default function HomePage() {
     );
     setReports([]);
     setStage("triage");
+  };
+
+  const handleOpenCachedDossier = async (listingKey: string) => {
+    setErrorMsg(null);
+    try {
+      const detail = await fetchStoredCheckDetail(listingKey);
+      setReports(detail.reports);
+      setReportWarnings([
+        `Loaded cached outcome for eBay #${detail.listing_key} (checked ${new Date(detail.checked_at).toLocaleString()}). No duplicate API call was needed.`,
+      ]);
+      setStage("report");
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Could not load cached check dossier."
+      );
+    }
+  };
+
+  const handleRecheckListing = async (urlOrItemId: string) => {
+    setErrorMsg(null);
+    setDetecting(true);
+    try {
+      const fetched = await fetchEbayItem({
+        url_or_item_id: urlOrItemId,
+        max_images: 6,
+        credentials: ebayCredentials,
+      });
+      handleFetchedEbayListing(fetched);
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Could not re-fetch eBay listing."
+      );
+    } finally {
+      setDetecting(false);
+    }
   };
 
   const handleUpdateRegion = (regionId: string, patch: Partial<DetectedRegion>) => {
@@ -239,9 +302,12 @@ export default function HomePage() {
         api_key: apiKey.trim() || null,
         groups,
         enable_nomisma_lookup: enableNomismaLookup,
+        ebay_item_context: activeEbayContext,
       });
       setReports(res.reports);
       setReportWarnings(res.warnings);
+      setHistoryRefreshToken((n) => n + 1);
+      refreshHistoryCount();
       setStage("report");
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : "Coin attribution failed.");
@@ -254,6 +320,7 @@ export default function HomePage() {
     setSources([]);
     setRegions([]);
     setTriageNotes([]);
+    setActiveEbayContext(null);
     setReports([]);
     setReportWarnings([]);
     setPhysicalSpecs({});
@@ -268,6 +335,7 @@ export default function HomePage() {
         stage={stage}
         canVisitTriage={regions.length > 0}
         canVisitReport={reports.length > 0}
+        historyCount={historyCount}
         onSelectStage={setStage}
         activeProvider={selectedProvider}
         activeModel={selectedModel}
@@ -292,7 +360,6 @@ export default function HomePage() {
 
           {stage === "upload" && (
             <div>
-              {/* Clean Stage 01 Intake Mode Switcher: Photo Classifier vs Phase 2 eBay Auditor */}
               <div className="mode-tabs" role="tablist" aria-label="Coin intake source">
                 <button
                   id="intake-tab-photos"
@@ -312,8 +379,8 @@ export default function HomePage() {
                   className={`mode-tab ${intakeMode === "ebay" ? "active" : ""}`}
                   onClick={() => setIntakeMode("ebay")}
                 >
-                  eBay Offer Auditor &amp; Scanner
-                  <span className="mode-tab-tag">Phase 2</span>
+                  eBay Batch Runner &amp; Auditor
+                  <span className="mode-tab-tag">Up to 50</span>
                 </button>
               </div>
 
@@ -332,7 +399,17 @@ export default function HomePage() {
                 <EbayAuditPanel
                   ebayStatus={ebayStatus}
                   ebayCredentials={ebayCredentials}
+                  activeProvider={selectedProvider}
+                  activeModel={selectedModel}
+                  apiKey={apiKey}
+                  enableNomismaLookup={enableNomismaLookup}
                   onFetchedListing={handleFetchedEbayListing}
+                  onOpenCachedDossier={handleOpenCachedDossier}
+                  onOpenHistory={() => setStage("history")}
+                  onBatchUpdated={() => {
+                    setHistoryRefreshToken((n) => n + 1);
+                    refreshHistoryCount();
+                  }}
                   onOpenSettings={() => setProviderDrawerOpen(true)}
                 />
               )}
@@ -364,9 +441,24 @@ export default function HomePage() {
             <ReportView
               reports={reports}
               warnings={reportWarnings}
-              onBackToTriage={() => setStage("triage")}
+              onBackToTriage={() =>
+                setStage(regions.length > 0 ? "triage" : "history")
+              }
               onStartNew={handleStartNew}
               onOpenProviders={() => setProviderDrawerOpen(true)}
+            />
+          )}
+
+          {stage === "history" && (
+            <HistoryView
+              refreshToken={historyRefreshToken}
+              onOpenCachedDossier={handleOpenCachedDossier}
+              onRecheckListing={handleRecheckListing}
+              onGoToBatchRunner={() => {
+                setIntakeMode("ebay");
+                setStage("upload");
+              }}
+              onCountChange={setHistoryCount}
             />
           )}
         </div>
@@ -383,8 +475,7 @@ export default function HomePage() {
           }}
         >
           <span>
-            Nomisma Byzantium · Phase 1 &amp; 2 Coin Photo Classifier + eBay Browse API Offer
-            Auditor
+            Nomisma Byzantium · Coin Classifier, eBay Batch Runner &amp; Persistent Check Store
           </span>
           <span>
             Visual counterfeit screening is advisory only — confirm high-value coins in hand.

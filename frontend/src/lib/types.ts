@@ -117,6 +117,7 @@ export interface AnalyzeRequest {
   api_key?: string | null;
   groups: CoinGroupAnalysisInput[];
   enable_nomisma_lookup?: boolean;
+  ebay_item_context?: { mode: string; item: EbayListingSummary } | null;
 }
 
 export interface CatalogRef {
@@ -329,7 +330,10 @@ export interface CatalogSearchResponse {
 }
 
 export type EbayEnv = "production" | "sandbox";
-export type EbaySort = "newlyListed" | "price" | "-price" | "bestMatch";
+export type EbaySort = "newlyListed" | "endingSoonest" | "price" | "-price" | "bestMatch";
+export type BuyingOptionFilter = "AUCTION" | "FIXED_PRICE";
+export type BatchMode = "ending_auctions" | "newest_listings";
+export type HistorySortBy = "checked_at" | "item_end_date" | "item_creation_date" | "risk_score";
 
 export interface EbayCredentialsOverride {
   client_id?: string | null;
@@ -363,7 +367,13 @@ export interface EbayListingSummary {
   buying_options: string[];
   condition: string;
   location: string;
+  item_end_date?: string | null;
+  item_creation_date?: string | null;
   is_demo_fixture: boolean;
+  already_checked?: boolean;
+  last_checked_at?: string | null;
+  cached_risk_level?: string | null;
+  cached_seller_status?: string | null;
 }
 
 export interface EbaySearchRequest {
@@ -371,8 +381,10 @@ export interface EbaySearchRequest {
   category_id?: string | null;
   min_price_usd?: number | null;
   max_price_usd?: number | null;
+  buying_option?: BuyingOptionFilter | null;
   sort?: EbaySort;
   limit?: number;
+  offset?: number;
   credentials?: EbayCredentialsOverride | null;
 }
 
@@ -399,5 +411,96 @@ export interface EbayFetchedListing {
   description_excerpt: string;
   detection: DetectResponse;
   notes: string[];
+}
+
+export interface StoredListingCheckSummary {
+  listing_key: string;
+  item_id: string;
+  title: string;
+  item_web_url: string;
+  thumbnail_url: string;
+  price_usd?: number | null;
+  currency: string;
+  seller_username: string;
+  seller_feedback_pct?: number | null;
+  buying_options: string[];
+  item_end_date?: string | null;
+  item_creation_date?: string | null;
+  source_mode: "live" | "demo_fixtures" | "manual";
+  checked_at: string;
+  provider_used: string;
+  model_used: string;
+  coins_count: number;
+  primary_ruler: string;
+  primary_denomination: string;
+  primary_mint: string;
+  primary_reference: string;
+  risk_level: "low" | "moderate" | "elevated" | "high";
+  risk_score: number;
+  seller_status: "verified" | "minor_issues" | "misattributed" | "high_risk" | "not_provided";
+  seller_accuracy_score?: number | null;
+  market_value_usd_low: number;
+  market_value_usd_high: number;
+  price_vs_market_verdict: string;
+  summary_headline: string;
+}
+
+export interface StoredListingCheckDetail extends StoredListingCheckSummary {
+  reports: CoinAnalysisReport[];
+}
+
+export interface StoredChecksStats {
+  total_checked: number;
+  verified_count: number;
+  misattributed_count: number;
+  high_risk_count: number;
+  great_deal_count: number;
+  auctions_count: number;
+}
+
+export interface StoredChecksListResponse {
+  total: number;
+  stats: StoredChecksStats;
+  items: StoredListingCheckSummary[];
+}
+
+export interface BatchRunRequest {
+  mode: BatchMode;
+  batch_size: number;
+  query: string;
+  category_id?: string | null;
+  min_price_usd?: number | null;
+  max_price_usd?: number | null;
+  skip_checked?: boolean;
+  provider: ProviderName;
+  model?: string | null;
+  api_key?: string | null;
+  enable_nomisma_lookup?: boolean;
+  ebay_credentials?: EbayCredentialsOverride | null;
+}
+
+export interface BatchItemOutcome {
+  listing_key: string;
+  title: string;
+  status: "analyzed" | "skipped_cached" | "failed";
+  risk_level?: string | null;
+  seller_status?: string | null;
+  error?: string | null;
+}
+
+export interface BatchJobStatus {
+  job_id: string;
+  status: "running" | "completed" | "failed";
+  mode: BatchMode;
+  query: string;
+  requested_batch_size: number;
+  candidates_scanned: number;
+  newly_analyzed: number;
+  skipped_cached: number;
+  failed_count: number;
+  started_at: string;
+  finished_at?: string | null;
+  notes: string[];
+  outcomes: BatchItemOutcome[];
 }
 

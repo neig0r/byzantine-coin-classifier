@@ -2,12 +2,13 @@
 
 import type { ProviderName } from "@/lib/types";
 
-export type AppStage = "upload" | "triage" | "report";
+export type AppStage = "upload" | "triage" | "report" | "history";
 
 interface HeaderProps {
   stage: AppStage;
   canVisitTriage: boolean;
   canVisitReport: boolean;
+  historyCount: number;
   onSelectStage: (stage: AppStage) => void;
   activeProvider: ProviderName;
   activeModel: string;
@@ -26,6 +27,7 @@ export function Header({
   stage,
   canVisitTriage,
   canVisitReport,
+  historyCount,
   onSelectStage,
   activeProvider,
   activeModel,
@@ -59,7 +61,7 @@ export function Header({
             className={`stage-step ${stage === "upload" ? "active" : ""}`}
             onClick={() => onSelectStage("upload")}
           >
-            <span className="stage-num">01</span> Upload
+            <span className="stage-num">01</span> Intake
           </button>
           <button
             id="nav-stage-triage"
@@ -78,6 +80,17 @@ export function Header({
             onClick={() => onSelectStage("report")}
           >
             <span className="stage-num">03</span> Dossier
+          </button>
+          <button
+            id="nav-stage-history"
+            type="button"
+            className={`stage-step ${stage === "history" ? "active" : ""}`}
+            onClick={() => onSelectStage("history")}
+          >
+            <span className="stage-num">04</span> Past Results
+            {historyCount > 0 && (
+              <span className="history-count-pill">{historyCount}</span>
+            )}
           </button>
         </nav>
 

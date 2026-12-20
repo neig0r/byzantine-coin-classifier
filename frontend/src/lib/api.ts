@@ -1,6 +1,8 @@
 import type {
   AnalyzeRequest,
   AnalyzeResponse,
+  BatchJobStatus,
+  BatchRunRequest,
   CatalogSearchResponse,
   DetectedRegion,
   DetectResponse,
@@ -9,8 +11,11 @@ import type {
   EbaySearchRequest,
   EbaySearchResponse,
   EbayStatusResponse,
+  HistorySortBy,
   ProvidersResponse,
   SampleCoinSpec,
+  StoredChecksListResponse,
+  StoredListingCheckDetail,
 } from "@/lib/types";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "";
@@ -129,6 +134,69 @@ export async function fetchEbayItem(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function fetchStoredChecks(params?: {
+  sort_by?: HistorySortBy;
+  order?: "asc" | "desc";
+  risk_level?: string;
+  seller_status?: string;
+  auctions_only?: boolean;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<StoredChecksListResponse> {
+  const sp = new URLSearchParams();
+  if (params?.sort_by) sp.set("sort_by", params.sort_by);
+  if (params?.order) sp.set("order", params.order);
+  if (params?.risk_level) sp.set("risk_level", params.risk_level);
+  if (params?.seller_status) sp.set("seller_status", params.seller_status);
+  if (params?.auctions_only) sp.set("auctions_only", "true");
+  if (params?.q) sp.set("q", params.q);
+  if (params?.limit) sp.set("limit", String(params.limit));
+  if (params?.offset) sp.set("offset", String(params.offset));
+  const res = await fetch(`${API_BASE}/api/checks?${sp.toString()}`, {
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function fetchStoredCheckDetail(
+  listingKey: string
+): Promise<StoredListingCheckDetail> {
+  const res = await fetch(`${API_BASE}/api/checks/${encodeURIComponent(listingKey)}`, {
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function deleteStoredCheck(listingKey: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/checks/${encodeURIComponent(listingKey)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+}
+
+export async function startBatchAnalysis(
+  payload: BatchRunRequest
+): Promise<BatchJobStatus> {
+  const res = await fetch(`${API_BASE}/api/batch/start`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function fetchBatchJob(jobId: string): Promise<BatchJobStatus> {
+  const res = await fetch(`${API_BASE}/api/batch/jobs/${encodeURIComponent(jobId)}`, {
+    cache: "no-store",
   });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();

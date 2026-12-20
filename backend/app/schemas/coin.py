@@ -129,6 +129,7 @@ class AnalyzeRequest(BaseModel):
     api_key: str | None = None
     groups: list[CoinGroupAnalysisInput]
     enable_nomisma_lookup: bool = True
+    ebay_item_context: dict | None = None
 
 
 class CatalogRef(BaseModel):

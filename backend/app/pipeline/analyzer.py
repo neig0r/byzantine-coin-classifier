@@ -235,8 +235,14 @@ def _verify_seller_listing(
         )
     )
     if claimed_mint:
-        obs_mint_all = f"{attribution.mint} {attribution.mintmark}".lower()
-        if claimed_mint.lower() in obs_mint_all or (claimed_mint.upper() in ("CON", "CONOB") and "constantinople" in obs_mint_all):
+        obs_mint_all = f"{attribution.mint} {attribution.mintmark}"
+        norm_claimed = _normalize_text(claimed_mint)
+        norm_obs = _normalize_text(obs_mint_all)
+        if (
+            norm_claimed in norm_obs
+            or _tokens_overlap(claimed_mint, obs_mint_all)
+            or (claimed_mint.upper() in ("CON", "CONOB") and "constantinople" in norm_obs)
+        ):
             checks.append(
                 ClaimDiscrepancy(
                     field="Mint / Mintmark",
