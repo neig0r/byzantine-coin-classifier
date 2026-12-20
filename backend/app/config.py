@@ -22,6 +22,12 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4.1"
     anthropic_model: str = "claude-sonnet-4-20250514"
 
+    # Phase 2: eBay Browse API configuration
+    ebay_client_id: str = ""
+    ebay_client_secret: str = ""
+    ebay_env: str = "production"  # "production" or "sandbox"
+    ebay_marketplace_id: str = "EBAY_US"
+
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     max_upload_mb: int = 20
     enable_nomisma_lookup: bool = True

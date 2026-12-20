@@ -6,6 +6,11 @@ from pydantic import BaseModel, Field
 
 from app.config import Settings, get_settings
 from app.cv.detector import crop_normalized_region
+from app.ebay.client import (
+    fetch_ebay_listing,
+    get_ebay_status,
+    search_ebay_listings,
+)
 from app.llm.factory import list_providers
 from app.numismatics.lookup import search_catalog
 from app.pipeline.analyzer import analyze_coin_groups
@@ -20,6 +25,13 @@ from app.schemas.coin import (
     ProvidersResponse,
     SampleCoinSpec,
     SellerListingInput,
+)
+from app.schemas.ebay import (
+    EbayFetchedListing,
+    EbayFetchItemRequest,
+    EbaySearchRequest,
+    EbaySearchResponse,
+    EbayStatusResponse,
 )
 
 router = APIRouter(prefix="/api", tags=["coins"])
@@ -212,3 +224,38 @@ def catalog_search(
     ruler: str | None = Query(default=None, description="Emperor name for regnal year calculation"),
 ) -> CatalogSearchResponse:
     return search_catalog(q, regnal_year=regnal_year, ruler_for_regnal=ruler)
+
+
+# ---------- Phase 2: eBay Browse API Endpoints ----------
+
+
+@router.get("/ebay/status", response_model=EbayStatusResponse)
+def ebay_status(settings: Settings = Depends(get_settings)) -> EbayStatusResponse:
+    return get_ebay_status(settings)
+
+
+@router.post("/ebay/search", response_model=EbaySearchResponse)
+async def ebay_search(
+    req: EbaySearchRequest,
+    settings: Settings = Depends(get_settings),
+) -> EbaySearchResponse:
+    try:
+        return await search_ebay_listings(req, settings)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/ebay/fetch-item", response_model=EbayFetchedListing)
+async def ebay_fetch_item(
+    req: EbayFetchItemRequest,
+    settings: Settings = Depends(get_settings),
+) -> EbayFetchedListing:
+    try:
+        return await fetch_ebay_listing(req, settings)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+

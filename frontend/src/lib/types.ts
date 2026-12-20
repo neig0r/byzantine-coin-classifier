@@ -327,3 +327,77 @@ export interface CatalogSearchResponse {
     note: string;
   } | null;
 }
+
+export type EbayEnv = "production" | "sandbox";
+export type EbaySort = "newlyListed" | "price" | "-price" | "bestMatch";
+
+export interface EbayCredentialsOverride {
+  client_id?: string | null;
+  client_secret?: string | null;
+  env?: EbayEnv;
+  marketplace_id?: string;
+  use_demo_fixtures?: boolean;
+}
+
+export interface EbayStatusResponse {
+  mode: "live" | "demo_fixtures";
+  client_id_configured: boolean;
+  client_secret_configured: boolean;
+  env: EbayEnv;
+  marketplace_id: string;
+  note: string;
+}
+
+export interface EbayListingSummary {
+  item_id: string;
+  legacy_item_id: string;
+  title: string;
+  price_usd?: number | null;
+  currency: string;
+  item_web_url: string;
+  thumbnail_url: string;
+  image_urls: string[];
+  seller_username: string;
+  seller_feedback_pct?: number | null;
+  seller_feedback_score?: number | null;
+  buying_options: string[];
+  condition: string;
+  location: string;
+  is_demo_fixture: boolean;
+}
+
+export interface EbaySearchRequest {
+  query: string;
+  category_id?: string | null;
+  min_price_usd?: number | null;
+  max_price_usd?: number | null;
+  sort?: EbaySort;
+  limit?: number;
+  credentials?: EbayCredentialsOverride | null;
+}
+
+export interface EbaySearchResponse {
+  mode: "live" | "demo_fixtures";
+  query: string;
+  total_estimated: number;
+  items: EbayListingSummary[];
+  notes: string[];
+}
+
+export interface EbayFetchItemRequest {
+  url_or_item_id: string;
+  max_images?: number;
+  credentials?: EbayCredentialsOverride | null;
+}
+
+export interface EbayFetchedListing {
+  mode: "live" | "demo_fixtures";
+  item: EbayListingSummary;
+  seller_listing: SellerListingInput;
+  physical_specs: PhysicalSpecsInput;
+  localized_aspects: Record<string, string>;
+  description_excerpt: string;
+  detection: DetectResponse;
+  notes: string[];
+}
+

@@ -365,6 +365,41 @@ def _verify_seller_listing(
                 )
             )
 
+    # 8. eBay Seller Reputation signal (when fetched from eBay Browse API)
+    if listing.seller_feedback_pct is not None:
+        pct = listing.seller_feedback_pct
+        seller_label = f"{listing.seller_name} ({pct:.1f}% positive)" if listing.seller_name else f"{pct:.1f}% positive feedback"
+        if pct >= 99.0:
+            checks.append(
+                ClaimDiscrepancy(
+                    field="Seller Reputation",
+                    seller_claim=seller_label,
+                    observed_value="Strong feedback track record",
+                    status="match",
+                    note="High feedback rating on eBay (still verify coin independently, as general estate sellers can misattribute ancient coins).",
+                )
+            )
+        elif pct >= 97.0:
+            checks.append(
+                ClaimDiscrepancy(
+                    field="Seller Reputation",
+                    seller_claim=seller_label,
+                    observed_value="Moderate feedback rating",
+                    status="partial",
+                    note="Check negative feedback comments for prior authenticity or return disputes before buying.",
+                )
+            )
+        else:
+            checks.append(
+                ClaimDiscrepancy(
+                    field="Seller Reputation",
+                    seller_claim=seller_label,
+                    observed_value="Low feedback (<97%)",
+                    status="mismatch",
+                    note="Below-average seller feedback rating is an elevated risk signal on ancient coin marketplaces.",
+                )
+            )
+
     if not checks:
         return SellerVerificationResult(
             overall_status="minor_issues",

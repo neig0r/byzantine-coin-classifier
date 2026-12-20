@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { CatalogDrawer } from "@/components/CatalogDrawer";
+import { EbayAuditPanel } from "@/components/EbayAuditPanel";
 import { Header, type AppStage } from "@/components/Header";
 import { ProviderDrawer } from "@/components/ProviderDrawer";
 import { ReportView } from "@/components/ReportView";
@@ -11,6 +12,7 @@ import {
   analyzeCoins,
   detectSampleSpecimen,
   detectUploadedFiles,
+  fetchEbayStatus,
   fetchProviders,
   fetchSamples,
 } from "@/lib/api";
@@ -18,6 +20,9 @@ import type {
   CoinAnalysisReport,
   CoinGroupAnalysisInput,
   DetectedRegion,
+  EbayCredentialsOverride,
+  EbayFetchedListing,
+  EbayStatusResponse,
   PhysicalSpecsInput,
   ProviderInfo,
   ProviderName,
@@ -26,15 +31,26 @@ import type {
   SourceImageInfo,
 } from "@/lib/types";
 
+type IntakeMode = "photos" | "ebay";
+
 export default function HomePage() {
   const [stage, setStage] = useState<AppStage>("upload");
+  const [intakeMode, setIntakeMode] = useState<IntakeMode>("photos");
 
-  // Providers & reference catalog drawers
+  // Providers, eBay & reference catalog drawers
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [selectedProvider, setSelectedProvider] = useState<ProviderName>("demo");
   const [selectedModel, setSelectedModel] = useState("numisma-demo-offline-v1");
   const [apiKey, setApiKey] = useState("");
   const [enableNomismaLookup, setEnableNomismaLookup] = useState(true);
+
+  const [ebayStatus, setEbayStatus] = useState<EbayStatusResponse | null>(null);
+  const [ebayCredentials, setEbayCredentials] = useState<EbayCredentialsOverride>({
+    env: "production",
+    marketplace_id: "EBAY_US",
+    use_demo_fixtures: false,
+  });
+
   const [providerDrawerOpen, setProviderDrawerOpen] = useState(false);
   const [catalogDrawerOpen, setCatalogDrawerOpen] = useState(false);
 
@@ -58,8 +74,8 @@ export default function HomePage() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([fetchProviders(), fetchSamples()])
-      .then(([provRes, sampleList]) => {
+    Promise.all([fetchProviders(), fetchSamples(), fetchEbayStatus()])
+      .then(([provRes, sampleList, ebayRes]) => {
         if (!active) return;
         setProviders(provRes.providers);
         const def =
@@ -70,6 +86,7 @@ export default function HomePage() {
           setSelectedModel(def.default_model);
         }
         setSamples(sampleList);
+        setEbayStatus(ebayRes);
       })
       .catch((err: unknown) => {
         if (active) {
@@ -96,7 +113,9 @@ export default function HomePage() {
       setReports([]);
       setStage("triage");
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to detect coins in uploaded image.");
+      setErrorMsg(
+        err instanceof Error ? err.message : "Failed to detect coins in uploaded image."
+      );
     } finally {
       setDetecting(false);
     }
@@ -123,6 +142,25 @@ export default function HomePage() {
     } finally {
       setDetecting(false);
     }
+  };
+
+  const handleFetchedEbayListing = (fetched: EbayFetchedListing) => {
+    setErrorMsg(null);
+    setSources(fetched.detection.sources);
+    setRegions(fetched.detection.regions);
+    setTriageNotes([
+      `eBay #${fetched.item.legacy_item_id}: "${fetched.item.title}"`,
+      ...fetched.notes,
+      ...fetched.detection.notes,
+    ]);
+    setPhysicalSpecs(fetched.physical_specs ? { ...fetched.physical_specs } : {});
+    setSellerListing(
+      fetched.seller_listing
+        ? { ...fetched.seller_listing }
+        : { source_platform: "ebay" }
+    );
+    setReports([]);
+    setStage("triage");
   };
 
   const handleUpdateRegion = (regionId: string, patch: Partial<DetectedRegion>) => {
@@ -188,7 +226,6 @@ export default function HomePage() {
           dominant_metal_hint: r.dominant_metal_hint,
           sharpness_score: r.sharpness_score,
         })),
-        // Apply single-coin specs cleanly when analyzing 1 coin, or listing context across lot
         physical_specs: sortedGroupIds.length === 1 && hasSpecs ? physicalSpecs : null,
         seller_listing: hasListing ? sellerListing : null,
       };
@@ -254,16 +291,52 @@ export default function HomePage() {
           )}
 
           {stage === "upload" && (
-            <UploadStage
-              samples={samples}
-              loading={detecting}
-              physicalSpecs={physicalSpecs}
-              sellerListing={sellerListing}
-              onChangeSpecs={setPhysicalSpecs}
-              onChangeListing={setSellerListing}
-              onUploadFiles={handleUploadFiles}
-              onLoadSample={handleLoadSample}
-            />
+            <div>
+              {/* Clean Stage 01 Intake Mode Switcher: Photo Classifier vs Phase 2 eBay Auditor */}
+              <div className="mode-tabs" role="tablist" aria-label="Coin intake source">
+                <button
+                  id="intake-tab-photos"
+                  type="button"
+                  role="tab"
+                  aria-selected={intakeMode === "photos"}
+                  className={`mode-tab ${intakeMode === "photos" ? "active" : ""}`}
+                  onClick={() => setIntakeMode("photos")}
+                >
+                  Photo Upload &amp; Specimens
+                </button>
+                <button
+                  id="intake-tab-ebay"
+                  type="button"
+                  role="tab"
+                  aria-selected={intakeMode === "ebay"}
+                  className={`mode-tab ${intakeMode === "ebay" ? "active" : ""}`}
+                  onClick={() => setIntakeMode("ebay")}
+                >
+                  eBay Offer Auditor &amp; Scanner
+                  <span className="mode-tab-tag">Phase 2</span>
+                </button>
+              </div>
+
+              {intakeMode === "photos" ? (
+                <UploadStage
+                  samples={samples}
+                  loading={detecting}
+                  physicalSpecs={physicalSpecs}
+                  sellerListing={sellerListing}
+                  onChangeSpecs={setPhysicalSpecs}
+                  onChangeListing={setSellerListing}
+                  onUploadFiles={handleUploadFiles}
+                  onLoadSample={handleLoadSample}
+                />
+              ) : (
+                <EbayAuditPanel
+                  ebayStatus={ebayStatus}
+                  ebayCredentials={ebayCredentials}
+                  onFetchedListing={handleFetchedEbayListing}
+                  onOpenSettings={() => setProviderDrawerOpen(true)}
+                />
+              )}
+            </div>
           )}
 
           {stage === "triage" && (
@@ -310,8 +383,8 @@ export default function HomePage() {
           }}
         >
           <span>
-            Nomisma Byzantium · Phase 1 Coin Photo Classifier &amp; Seller Claim Auditor (Phase 2:
-            eBay Browse API Ready)
+            Nomisma Byzantium · Phase 1 &amp; 2 Coin Photo Classifier + eBay Browse API Offer
+            Auditor
           </span>
           <span>
             Visual counterfeit screening is advisory only — confirm high-value coins in hand.
@@ -327,6 +400,8 @@ export default function HomePage() {
         selectedModel={selectedModel}
         apiKey={apiKey}
         enableNomismaLookup={enableNomismaLookup}
+        ebayStatus={ebayStatus}
+        ebayCredentials={ebayCredentials}
         onChangeProvider={(prov, defModel) => {
           setSelectedProvider(prov);
           setSelectedModel(defModel);
@@ -334,6 +409,7 @@ export default function HomePage() {
         onChangeModel={setSelectedModel}
         onChangeApiKey={setApiKey}
         onToggleNomisma={setEnableNomismaLookup}
+        onChangeEbayCredentials={setEbayCredentials}
       />
 
       <CatalogDrawer

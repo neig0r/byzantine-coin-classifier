@@ -4,6 +4,11 @@ import type {
   CatalogSearchResponse,
   DetectedRegion,
   DetectResponse,
+  EbayFetchedListing,
+  EbayFetchItemRequest,
+  EbaySearchRequest,
+  EbaySearchResponse,
+  EbayStatusResponse,
   ProvidersResponse,
   SampleCoinSpec,
 } from "@/lib/types";
@@ -94,6 +99,36 @@ export async function searchCatalog(params: {
   if (params.ruler) sp.set("ruler", params.ruler);
   const res = await fetch(`${API_BASE}/api/catalog/search?${sp.toString()}`, {
     cache: "no-store",
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function fetchEbayStatus(): Promise<EbayStatusResponse> {
+  const res = await fetch(`${API_BASE}/api/ebay/status`, { cache: "no-store" });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function searchEbayListings(
+  payload: EbaySearchRequest
+): Promise<EbaySearchResponse> {
+  const res = await fetch(`${API_BASE}/api/ebay/search`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function fetchEbayItem(
+  payload: EbayFetchItemRequest
+): Promise<EbayFetchedListing> {
+  const res = await fetch(`${API_BASE}/api/ebay/fetch-item`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();

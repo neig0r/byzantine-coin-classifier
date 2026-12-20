@@ -25,6 +25,15 @@ from app.schemas.coin import (
     SellerVerificationResult,
     SourceImageInfo,
 )
+from app.schemas.ebay import (
+    EbayCredentialsOverride,
+    EbayFetchedListing,
+    EbayFetchItemRequest,
+    EbayListingSummary,
+    EbaySearchRequest,
+    EbaySearchResponse,
+    EbayStatusResponse,
+)
 
 __all__ = [
     "AnalyzeRequest",
@@ -41,6 +50,13 @@ __all__ = [
     "CounterfeitSignal",
     "DetectedRegion",
     "DetectResponse",
+    "EbayCredentialsOverride",
+    "EbayFetchedListing",
+    "EbayFetchItemRequest",
+    "EbayListingSummary",
+    "EbaySearchRequest",
+    "EbaySearchResponse",
+    "EbayStatusResponse",
     "ImageRole",
     "MetrologyCheck",
     "PhysicalSpecsInput",

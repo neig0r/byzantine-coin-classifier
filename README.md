@@ -1,19 +1,20 @@
-# Nomisma Byzantium — Byzantine & Ancient Coin Classifier
+# Nomisma Byzantium — Byzantine & Ancient Coin Classifier & eBay Auditor
 
-Phase 1 web workbench for classifying Byzantine (491–1453 AD) and ancient coins from uncontrolled photographs, screening for modern counterfeits, checking metrology & regnal-year math, and auditing seller/eBay listing claims.
+Full-stack web workbench for classifying Byzantine (491–1453 AD) and ancient coins from uncontrolled photographs, screening for modern counterfeits, checking metrology & regnal-year math, and auditing **eBay listings** via the official **eBay Browse API**.
 
 ## Architecture
 
-- **Backend (`backend/`, Python FastAPI + OpenCV):**
-  - `app/cv/detector.py`: Automatic coin region detection & cropping for uncontrolled photos (single coins, side-by-side pairs, multi-coin lots, dark velvet, light linen, white auction trays, and irregular cup-shaped *scyphate* flans) plus CLAHE legend enhancement and manual cropping.
+- **Backend (`backend/`, Python FastAPI + OpenCV + eBay Browse API):**
+  - `app/cv/detector.py`: Automatic coin region detection & cropping for uncontrolled photos (single coins, side-by-side pairs, multi-coin lots, white auction trays, and irregular cup-shaped *scyphate* flans) plus CLAHE legend enhancement and manual cropping.
   - `app/pipeline/triage.py`: Auto-guesses `obverse`, `reverse`, `edge`, `scale_readout`, and `certificate` roles and groups sides into individual coins.
-  - `app/llm/`: Model-agnostic `VisionProvider` adapters for **Google Gemini**, **OpenAI Vision**, **Anthropic Claude**, and an **Offline Demo Mode**.
+  - `app/ebay/client.py`: **Phase 2 eBay Browse API integration** — OAuth2 Client Credentials token caching, eBay URL / legacy item ID parser, HTML description & `localizedAspects` numismatic extractor (ruler, denomination, mint, year, Sear/DOC reference, weight, diameter, die axis), SSRF-safe gallery photo downloader, live Byzantine search scanner (`buy/browse/v1/item_summary/search`), plus offline Demo eBay Fixtures (`app/ebay/fixtures.py`).
+  - `app/llm/`: Model-agnostic `VisionProvider` adapters for **Google Gemini**, **OpenAI Vision**, **Anthropic Claude**, and **Offline Demo Mode**.
   - `app/numismatics/`: Curated Byzantine knowledge base (emperors, reign boundaries, `ANNO` regnal-year math including Greek stigma `Ϛ`/`Ч`/`G` = 6, imperial mintmarks, officinae, denomination metrology bands, Sear `SB` / `DOC` reference types, and optional Nomisma.org linked-data lookup).
-  - `app/pipeline/analyzer.py`: Hybrid attribution + regnal calendar verification + metrology validation + counterfeit risk synthesis + deterministic seller-claim verification (ready for Phase 2 eBay Browse API ingestion).
+  - `app/pipeline/analyzer.py`: Hybrid attribution + regnal calendar verification + metrology validation + counterfeit risk synthesis + deterministic seller-claim & seller-reputation audit.
 - **Frontend (`frontend/`, Next.js App Router + TypeScript + Vanilla CSS):**
-  - **Stage 1 (Upload):** Drag-and-drop 1–20 uncontrolled photos, curated Byzantine specimens, and optional metrology / seller-listing audit panel.
+  - **Stage 1 (Photo Upload & eBay Offer Auditor / Scanner):** Switch cleanly between uncontrolled photo uploads (plus curated specimens) and the **Phase 2 eBay Auditor** (paste any eBay URL/Item ID or scan Byzantine coin listings with price/category filters and 1-click **Audit Listing →**).
   - **Stage 2 (Crop & Pair Studio):** Bounding-box overlay, manual drag-to-crop, CLAHE legend-enhanced toggle, role reassignment, Obverse/Reverse swap, and Split/Merge lot controls.
-  - **Stage 3 (Collector Dossier):** Executive verdict banner, counterfeit risk meter, rarity & value band, seller-claim verification table, expandable epigraphy/regnal-year math, metrology diagnostics, and Sear/DOC + Dumbarton Oaks/Nomisma links.
+  - **Stage 3 (Collector Dossier):** Executive verdict banner, counterfeit risk meter, rarity & value band, seller-claim & reputation verification table, expandable epigraphy/regnal-year math, metrology diagnostics, and Sear/DOC + Dumbarton Oaks/Nomisma links.
 
 ## Running Locally
 
@@ -21,7 +22,9 @@ Phase 1 web workbench for classifying Byzantine (491–1453 AD) and ancient coin
 
 ```bash
 cd backend
-cp .env.example .env   # optional: add GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY
+cp .env.example .env   # optional: add GEMINI/OPENAI/ANTHROPIC keys and EBAY_CLIENT_ID / EBAY_CLIENT_SECRET
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
 .venv/bin/uvicorn app.main:app --reload --port 8000
 ```
 
@@ -39,8 +42,4 @@ npm install
 npm run dev
 ```
 
-API keys can also be supplied per-session directly inside the **Provider Settings** drawer in the UI without editing `.env`.
-
-## Phase 2 Roadmap (eBay Browse API Integration)
-
-The `SellerListingInput` schema and `_verify_seller_listing` engine in `backend/app/pipeline/analyzer.py` already share the exact field contract needed for eBay's `buy/browse/v1/item/{item_id}` and `item_summary/search` endpoints—Phase 2 will add an eBay OAuth fetcher to populate photos, title, price, item specifics, and seller metrics automatically from an eBay URL or saved search query.
+Vision LLM API keys and eBay Browse API credentials (`EBAY_CLIENT_ID` / `EBAY_CLIENT_SECRET`) can also be supplied per-session directly inside the **Settings** drawer in the UI without editing `.env`.
